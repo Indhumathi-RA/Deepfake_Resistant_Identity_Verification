@@ -166,6 +166,8 @@ def health() -> dict[str, object]:
         "deca": {
             "ready": deca.ready,
             "model": deca.model_path or None,
+            "checkpoint_present": deca.checkpoint_present,
+            "runtime_available": deca.runtime_available,
         },
         "risk": {
             "model": risk_provider.model,
@@ -270,7 +272,7 @@ async def assess_liveness(
     if not 0.0 <= threshold <= 1.0:
         raise HTTPException(status_code=422, detail="threshold must be between 0 and 1.")
     if not deca.ready:
-        raise HTTPException(status_code=503, detail="Configure DECA_MODEL_PATH.")
+        raise HTTPException(status_code=503, detail=deca.unavailable_reason())
     contents = await selfie.read()
     validate_image_upload(selfie, contents)
     try:
@@ -301,7 +303,7 @@ async def verify_identity(
     if not detector.ready:
         raise HTTPException(status_code=503, detail="Configure DEEPFAKE_MODEL_PATH.")
     if not deca.ready:
-        raise HTTPException(status_code=503, detail="Configure DECA_MODEL_PATH.")
+        raise HTTPException(status_code=503, detail=deca.unavailable_reason())
 
     reference_image = read_image(reference_contents)
     selfie_image = read_image(selfie_contents)

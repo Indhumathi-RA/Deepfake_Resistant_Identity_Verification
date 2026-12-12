@@ -38,6 +38,8 @@ def test_integrated_health_reports_components() -> None:
     assert "deepfake" in body
     assert "arcface" in body
     assert "deca" in body
+    assert "checkpoint_present" in body["deca"]
+    assert "runtime_available" in body["deca"]
     assert "risk" in body
 
 
@@ -67,6 +69,8 @@ def test_mesh_payload_is_bounded_and_uses_compact_vertex_indices() -> None:
 
 
 def test_liveness_endpoint_reports_missing_deca_model(monkeypatch) -> None:
+    monkeypatch.setattr(MODULE.deca, "checkpoint_present", False)
+    monkeypatch.setattr(MODULE.deca, "runtime_available", False)
     monkeypatch.setattr(MODULE.deca, "ready", False)
     response = client.post(
         "/v1/liveness/assess",
@@ -74,4 +78,17 @@ def test_liveness_endpoint_reports_missing_deca_model(monkeypatch) -> None:
     )
 
     assert response.status_code == 503
-    assert response.json()["detail"] == "Configure DECA_MODEL_PATH."
+    assert response.json()["detail"] == "Configure DECA_MODEL_PATH to an existing checkpoint."
+
+
+def test_liveness_endpoint_reports_missing_deca_runtime(monkeypatch) -> None:
+    monkeypatch.setattr(MODULE.deca, "checkpoint_present", True)
+    monkeypatch.setattr(MODULE.deca, "runtime_available", False)
+    monkeypatch.setattr(MODULE.deca, "ready", False)
+    response = client.post(
+        "/v1/liveness/assess",
+        files={"selfie": ("capture.jpg", b"image", "image/jpeg")},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Install the licensed DECA runtime and its dependencies."

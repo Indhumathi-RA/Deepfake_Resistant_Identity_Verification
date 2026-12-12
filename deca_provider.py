@@ -1,4 +1,5 @@
 import copy
+import importlib.util
 import logging
 import math
 from pathlib import Path
@@ -17,24 +18,35 @@ class DecaLivenessProvider:
 
     def __init__(self, model_path: str) -> None:
         self.model_path = model_path
-        self.ready = bool(model_path and Path(model_path).exists())
+        self.checkpoint_present = bool(model_path and Path(model_path).is_file())
+        self.runtime_available = importlib.util.find_spec("decalib") is not None
+        self.ready = self.checkpoint_present and self.runtime_available
         self._deca = None
         self._image_size = 224
-        if model_path and not self.ready:
+        if model_path and not self.checkpoint_present:
             logger.warning("DECA_MODEL_PATH does not exist: %s", model_path)
+        elif self.checkpoint_present and not self.runtime_available:
+            logger.warning("DECA checkpoint is configured but the decalib runtime is not installed.")
+
+    def unavailable_reason(self) -> str:
+        if not self.checkpoint_present:
+            return "Configure DECA_MODEL_PATH to an existing checkpoint."
+        if not self.runtime_available:
+            return "Install the licensed DECA runtime and its dependencies."
+        return "DECA is not ready."
 
     def _load(self) -> None:
         if self._deca is not None:
             return
-        if not self.ready:
-            raise RuntimeError("DECA_MODEL_PATH is not configured.")
+        if not self.checkpoint_present or not self.runtime_available:
+            raise RuntimeError(self.unavailable_reason())
         try:
             import torch
             from decalib.deca import DECA
             from decalib.utils.config import cfg
         except ImportError as exc:
             raise RuntimeError(
-                "Install DECA and place the FLAME/DECA checkpoint under DECA_MODEL_PATH."
+                "Install the licensed DECA runtime and its dependencies."
             ) from exc
 
         config = copy.deepcopy(cfg)

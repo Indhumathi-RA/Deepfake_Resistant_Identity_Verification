@@ -35,8 +35,13 @@ If `DECA_MODEL_PATH` is unset, the app uses `models/deca/deca_model.tar`. This
 is a target location, not a bundled model. Obtain DECA/FLAME files through the
 upstream project's access and license process, then put the checkpoint at that
 path (or change the variable to its actual path). No DECA checkpoint is
-included here. Until the checkpoint exists, `/health` reports DECA as not ready
-and the liveness endpoint returns HTTP 503. InsightFace downloads or resolves
+included in Git. The checkpoint alone is not sufficient: the licensed DECA
+`decalib` runtime and its required FLAME support assets must also be installed
+locally. The upstream DECA setup uses older Python/PyTorch versions; use a
+separate compatible environment and do not add restricted third-party code or
+assets to this public repository. `/health` reports checkpoint and runtime
+availability separately, and liveness returns HTTP 503 until both are
+available. InsightFace downloads or resolves
 the configured ArcFace model on first use. DeepSeek-R1 falls back to
 deterministic evidence-based assessment text when its Ollama endpoint is
 unavailable.
