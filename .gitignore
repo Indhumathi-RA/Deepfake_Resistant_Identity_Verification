@@ -7,3 +7,5 @@ __pycache__/
 models/deca/
 models/deepfake-vit/model.safetensors
 deca_model.tar
+/FLAME2020/
+/FLAME2020.zip
