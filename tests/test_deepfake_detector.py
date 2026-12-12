@@ -1,0 +1,77 @@
+import importlib.util
+from pathlib import Path
+import sys
+
+from fastapi.testclient import TestClient
+
+
+APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
+sys.path.insert(0, str(APP_PATH.parent))
+from deca_provider import DecaLivenessProvider
+
+SPEC = importlib.util.spec_from_file_location("identity_deepfake_app", APP_PATH)
+assert SPEC and SPEC.loader
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+
+client = TestClient(MODULE.app)
+
+
+def test_health_reports_unconfigured_model() -> None:
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["deepfake"]["ready"] is False
+
+
+def test_image_endpoint_requires_configured_model() -> None:
+    response = client.post(
+        "/v1/deepfake/image",
+        files={"file": ("sample.jpg", b"not-a-real-image", "image/jpeg")},
+    )
+    assert response.status_code == 503
+
+
+def test_integrated_health_reports_components() -> None:
+    response = client.get("/health")
+    assert response.status_code == 200
+    body = response.json()
+    assert "deepfake" in body
+    assert "arcface" in body
+    assert "deca" in body
+    assert "risk" in body
+
+
+def test_capture_page_and_assets_are_served() -> None:
+    page = client.get("/")
+    assert page.status_code == 200
+    assert "not identity verification or a liveness test" in page.text
+
+    script = client.get("/static/capture.js")
+    assert script.status_code == 200
+    assert "getUserMedia" in script.text
+    assert "landmarker.detect(capturedImage)" in script.text
+    assert 'fetch("/v1/liveness/assess"' not in script.text
+
+
+def test_mesh_payload_is_bounded_and_uses_compact_vertex_indices() -> None:
+    mesh = DecaLivenessProvider._mesh(
+        vertices=[[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]],
+        faces=[[0, 1, 2], [1, 3, 2]],
+        max_faces=1,
+    )
+
+    assert mesh == {
+        "vertices": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        "faces": [[0, 1, 2]],
+    }
+
+
+def test_liveness_endpoint_reports_missing_deca_model(monkeypatch) -> None:
+    monkeypatch.setattr(MODULE.deca, "ready", False)
+    response = client.post(
+        "/v1/liveness/assess",
+        files={"selfie": ("capture.jpg", b"image", "image/jpeg")},
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Configure DECA_MODEL_PATH."

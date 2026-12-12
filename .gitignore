@@ -1,0 +1,7 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+models/deca/
+models/deepfake-vit/model.safetensors

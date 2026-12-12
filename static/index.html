@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#10151d">
+    <title>Face mesh preview</title>
+    <link rel="stylesheet" href="/static/style.css">
+  </head>
+  <body>
+    <main class="layout">
+      <header class="topbar">
+        <a class="brand" href="/" aria-label="Face mesh preview home">
+          <span class="brand-mark" aria-hidden="true">IV</span>
+          <span>Face<span class="brand-light">Mesh</span></span>
+        </a>
+        <span class="service-state"><span class="state-dot"></span> Local capture</span>
+      </header>
+
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow">CAMERA DEMO <span> / </span> 3D LANDMARK PREVIEW</p>
+        <h1 id="page-title">A face, in three dimensions.</h1>
+        <p class="intro-copy">Capture one frame to estimate a 478-point 3D face surface in your browser. This is a geometry preview, not identity verification or a liveness test.</p>
+      </section>
+
+      <section class="workspace" aria-label="Camera capture and landmark preview">
+        <div class="capture-panel panel">
+          <div class="panel-heading">
+            <div>
+              <span class="step-label">STEP 01</span>
+              <h2>Camera capture</h2>
+            </div>
+            <span class="privacy-label"><span aria-hidden="true">●</span> Single frame</span>
+          </div>
+
+          <div class="camera-stage" id="camera-stage">
+            <video id="camera" autoplay muted playsinline aria-label="Live camera preview"></video>
+            <img id="captured-image" alt="Captured camera frame" hidden>
+            <div class="camera-placeholder" id="camera-placeholder">
+              <span class="camera-icon" aria-hidden="true">◎</span>
+              <p>Camera preview will appear here</p>
+              <span>Allow camera access when prompted</span>
+            </div>
+            <div class="face-guide" id="face-guide" aria-hidden="true"><span></span></div>
+            <span class="camera-tag" id="camera-tag">CAMERA OFF</span>
+          </div>
+
+          <p class="camera-hint" id="camera-hint" role="status">Center your face inside the guide and use even lighting.</p>
+          <div class="button-row">
+            <button class="button button-secondary" id="start-camera" type="button">Enable camera</button>
+            <button class="button button-primary" id="capture" type="button" disabled>Capture &amp; reconstruct <span aria-hidden="true">↗</span></button>
+          </div>
+          <p class="consent-note">Your camera is used only after you enable it. The captured frame is processed in this browser and is not uploaded. The face-landmark model is downloaded from Google on first use. Proceed only with your own face or the person’s permission.</p>
+        </div>
+
+        <div class="result-panel panel">
+          <div class="panel-heading">
+            <div>
+              <span class="step-label">STEP 02</span>
+              <h2>3D face landmarks</h2>
+            </div>
+            <span class="result-badge" id="result-badge">WAITING</span>
+          </div>
+          <div class="mesh-stage" id="mesh-stage">
+            <canvas id="mesh" aria-label="Interactive 3D face landmark preview"></canvas>
+            <div class="mesh-placeholder" id="mesh-placeholder">
+              <div class="mesh-placeholder-icon" aria-hidden="true"><span></span><span></span><span></span></div>
+              <p>Your landmark preview will appear here</p>
+              <span>Drag the mesh to rotate it</span>
+            </div>
+          </div>
+          <div class="result-summary" id="result-summary" aria-live="polite">
+            <span class="summary-label">RESULT</span>
+            <p id="result-message">Enable the camera to get started.</p>
+          </div>
+          <div class="metrics" id="metrics" hidden>
+            <div><span class="metric-label">FACE POINTS</span><strong id="point-count">—</strong></div>
+            <div><span class="metric-label">PROCESSING</span><strong id="mesh-state">—</strong></div>
+          </div>
+        </div>
+      </section>
+      <footer>Geometry only: this preview does not identify a person, verify identity, or establish liveness.</footer>
+    </main>
+    <script type="module" src="/static/capture.js"></script>
+  </body>
+</html>
