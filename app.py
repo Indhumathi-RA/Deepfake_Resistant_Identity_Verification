@@ -1,9 +1,10 @@
+import asyncio
 import io
 import os
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import cv2
 import numpy as np
@@ -92,11 +93,21 @@ class LivenessResult(BaseModel):
 
 
 class RiskAssessment(BaseModel):
-    decision: str
-    risk_level: str
+    decision: Literal["recommend_approval", "manual_review", "recommend_rejection"]
+    risk_level: Literal["low", "medium", "high"]
     risk_score: float = Field(ge=0.0, le=1.0)
     explanation: str
+    key_findings: list[str]
     recommended_action: str
+    model_recommendation: Literal[
+        "recommend_approval",
+        "manual_review",
+        "recommend_rejection",
+    ] | None
+    recommendation_conflict: bool | None
+    report_status: Literal["generated", "fallback", "review_conflict"]
+    report_error: str | None
+    human_review_required: bool
 
 
 class VerificationResult(BaseModel):
@@ -170,6 +181,7 @@ def health() -> dict[str, object]:
             "runtime_available": deca.runtime_available,
         },
         "risk": {
+            "framework": risk_provider.framework,
             "model": risk_provider.model,
             "endpoint": risk_provider.base_url,
         },
@@ -329,7 +341,8 @@ async def verify_identity(
         deepfake_probability = max(deepfake_probability, video_result.deepfake_probability)
         deepfake = make_result(deepfake_probability)
 
-    risk = risk_provider.assess(
+    risk = await asyncio.to_thread(
+        risk_provider.assess,
         face_similarity=similarity,
         face_match=face_match,
         deepfake_probability=deepfake_probability,
@@ -337,16 +350,9 @@ async def verify_identity(
     )
     risk_assessment = RiskAssessment(**risk)
 
-    status = (
-        "approved"
-        if risk_assessment.decision == "approve"
-        else "rejected"
-        if risk_assessment.decision == "reject"
-        else "review"
-    )
     return VerificationResult(
         verification_id=f"ivr_{uuid.uuid4().hex}",
-        status=status,
+        status="review",
         face_match=FaceMatchResult(
             similarity=similarity,
             match=face_match,

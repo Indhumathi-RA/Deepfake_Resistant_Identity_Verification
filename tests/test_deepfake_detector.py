@@ -1,8 +1,10 @@
 import importlib.util
+import io
 from pathlib import Path
 import sys
 
 from fastapi.testclient import TestClient
+from PIL import Image
 
 
 APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
@@ -41,6 +43,58 @@ def test_integrated_health_reports_components() -> None:
     assert "checkpoint_present" in body["deca"]
     assert "runtime_available" in body["deca"]
     assert "risk" in body
+    assert body["risk"]["framework"] == "LangGraph"
+
+
+def test_verify_returns_recommendation_for_human_review(monkeypatch) -> None:
+    monkeypatch.setattr(MODULE.detector, "ready", True)
+    monkeypatch.setattr(MODULE.detector, "predict", lambda image: 0.10)
+    monkeypatch.setattr(MODULE.arcface, "compare", lambda *args, **kwargs: (0.91, True))
+    monkeypatch.setattr(MODULE.deca, "ready", True)
+    monkeypatch.setattr(
+        MODULE.deca,
+        "assess",
+        lambda *args, **kwargs: (
+            0.88,
+            True,
+            {"reconstruction_ready": True, "mesh": {}},
+        ),
+    )
+    monkeypatch.setattr(
+        MODULE.risk_provider,
+        "assess",
+        lambda **kwargs: {
+            "decision": "recommend_approval",
+            "risk_level": "low",
+            "risk_score": 0.12,
+            "explanation": "Generated report.",
+            "key_findings": ["The signals indicate low risk."],
+            "recommended_action": "A human reviewer may consider approval.",
+            "model_recommendation": "recommend_approval",
+            "recommendation_conflict": False,
+            "report_status": "generated",
+            "report_error": None,
+            "human_review_required": True,
+        },
+    )
+
+    image_buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), "white").save(image_buffer, format="JPEG")
+    image_contents = image_buffer.getvalue()
+    response = client.post(
+        "/v1/verify",
+        files={
+            "reference": ("reference.jpg", image_contents, "image/jpeg"),
+            "selfie": ("selfie.jpg", image_contents, "image/jpeg"),
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "review"
+    assert body["risk_assessment"]["decision"] == "recommend_approval"
+    assert body["risk_assessment"]["human_review_required"] is True
+    assert body["risk_assessment"]["report_status"] == "generated"
 
 
 def test_capture_page_and_assets_are_served() -> None:

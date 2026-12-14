@@ -43,9 +43,14 @@ separate compatible environment and do not add restricted third-party code or
 assets to this public repository. `/health` reports checkpoint and runtime
 availability separately, and liveness returns HTTP 503 until both are
 available. InsightFace downloads or resolves
-the configured ArcFace model on first use. DeepSeek-R1 falls back to
-deterministic evidence-based assessment text when its Ollama endpoint is
-unavailable.
+the configured ArcFace model on first use. `/v1/verify` runs a LangGraph flow:
+it computes the risk level and decision recommendation deterministically, then
+asks DeepSeek-R1 at the configured Ollama endpoint to write a concise report
+from the numeric evidence and provide a separate recommendation. The response
+includes key findings, the deterministic recommendation, the model recommendation,
+and `report_status`; disagreements are flagged as `review_conflict`. When DeepSeek
+is unavailable, the deterministic report is returned with an explicit
+`report_error`. A human reviewer must make the final decision in either case.
 
 On this Mac's active Python 3.15.2 arm64 runtime, pip cannot find a compatible
 `onnxruntime` distribution, so the ArcFace endpoint cannot run in that
@@ -91,6 +96,11 @@ synthetic, or spoof content from real/authentic content.
 - `POST /v1/liveness/assess` runs the server-side DECA adapter and requires a
   licensed DECA/FLAME checkpoint.
 - `POST /v1/verify` performs the combined verification and risk assessment.
+
+The combined endpoint always returns `status: "review"`; its risk assessment
+contains a recommendation (`recommend_approval`, `manual_review`, or
+`recommend_rejection`) and explicitly requires human review. DeepSeek generates
+the narrative report, not the underlying biometric score or final access decision.
 
 The DECA API endpoints remain unavailable until a valid DECA/FLAME checkpoint
 and the DECA package are installed. The browser demo provides only a spoofable
