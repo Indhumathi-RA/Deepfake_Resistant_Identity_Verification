@@ -46,13 +46,17 @@ def test_integrated_health_reports_components() -> None:
 def test_capture_page_and_assets_are_served() -> None:
     page = client.get("/")
     assert page.status_code == 200
-    assert "not identity verification or a liveness test" in page.text
+    assert "Reference identity photo" in page.text
+    assert "Always require human review" in page.text
 
     script = client.get("/static/capture.js")
     assert script.status_code == 200
     assert "getUserMedia" in script.text
-    assert "landmarker.detect(capturedImage)" in script.text
-    assert 'fetch("/v1/liveness/assess"' not in script.text
+    assert "detectForVideo(video, timestamp)" in script.text
+    assert "eyeAspectRatio" in script.text
+    assert 'postForm("/v1/faces/compare"' in script.text
+    assert 'postForm("/v1/deepfake/video"' in script.text
+    assert "Browser challenges can be spoofed" in page.text
 
 
 def test_mesh_payload_is_bounded_and_uses_compact_vertex_indices() -> None:

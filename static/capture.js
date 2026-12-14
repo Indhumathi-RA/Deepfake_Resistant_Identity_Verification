@@ -13,6 +13,10 @@ const resultMessage = document.querySelector("#result-message");
 const metrics = document.querySelector("#metrics");
 const pointCount = document.querySelector("#point-count");
 const meshState = document.querySelector("#mesh-state");
+const referenceInput = document.querySelector("#reference-photo");
+const livenessState = document.querySelector("#liveness-state");
+const verificationState = document.querySelector("#verification-state");
+const deepfakeState = document.querySelector("#deepfake-state");
 
 const TASKS_VISION_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs";
 const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm";
@@ -21,13 +25,32 @@ const FACE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_lan
 let stream = null;
 let capturedUrl = null;
 let landmarkerPromise = null;
+let faceLandmarker = null;
 let faceConnections = [];
 let meshData = null;
+let latestLandmarks = null;
+let mediaRecorder = null;
+let recordingChunks = [];
+let challenge = null;
+let analysisFrameId = null;
+let challengeTimeout = null;
+let lastAnalysisTime = 0;
 let yaw = 0.35;
 let pitch = 0.08;
 let dragPosition = null;
 
 function stopCamera() {
+  if (analysisFrameId !== null) {
+    cancelAnimationFrame(analysisFrameId);
+    analysisFrameId = null;
+  }
+  if (challengeTimeout !== null) {
+    clearTimeout(challengeTimeout);
+    challengeTimeout = null;
+  }
+  if (mediaRecorder && mediaRecorder.state !== "inactive") mediaRecorder.stop();
+  mediaRecorder = null;
+  challenge = null;
   if (stream) {
     stream.getTracks().forEach((track) => track.stop());
     stream = null;
@@ -53,7 +76,7 @@ async function loadFaceLandmarker() {
       const vision = await FilesetResolver.forVisionTasks(WASM_URL);
       const landmarker = await FaceLandmarker.createFromOptions(vision, {
         baseOptions: { modelAssetPath: FACE_MODEL_URL },
-        runningMode: "IMAGE",
+        runningMode: "VIDEO",
         numFaces: 1,
       });
       faceConnections = FaceLandmarker.FACE_LANDMARKS_TESSELATION.map(({ start, end }) => [start, end]);
@@ -76,9 +99,13 @@ async function enableCamera() {
   startButton.disabled = true;
   cameraHint.textContent = "Waiting for camera permission…";
   meshData = null;
+  latestLandmarks = null;
   meshPlaceholder.hidden = false;
   meshPlaceholder.querySelector("p").textContent = "Your landmark preview will appear here";
   metrics.hidden = true;
+  livenessState.textContent = "—";
+  verificationState.textContent = "—";
+  deepfakeState.textContent = "—";
   meshCanvas.getContext("2d").clearRect(0, 0, meshCanvas.width, meshCanvas.height);
   if (capturedUrl) {
     URL.revokeObjectURL(capturedUrl);
@@ -98,8 +125,8 @@ async function enableCamera() {
     cameraTag.textContent = "LIVE PREVIEW";
     cameraHint.textContent = "Center your face inside the guide and use even lighting.";
     startButton.textContent = "Camera enabled";
-    captureButton.disabled = false;
-    setResultState("CAMERA READY", "Capture one frame for a local face-landmark preview.");
+    captureButton.disabled = !referenceInput.files?.[0];
+    setResultState("CAMERA READY", "Choose a reference photo, then run the live challenge.");
   } catch (error) {
     stopCamera();
     const message = error.name === "NotAllowedError"
@@ -131,47 +158,290 @@ function captureFrame() {
   return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
 }
 
-async function captureAndReconstruct() {
-  captureButton.disabled = true;
-  startButton.disabled = true;
-  cameraHint.textContent = "Capturing one still frame…";
-  try {
-    const blob = await captureFrame();
-    if (!blob) {
-      captureButton.disabled = false;
-      startButton.disabled = false;
+function landmarkDistance(first, second) {
+  return Math.hypot(first.x - second.x, first.y - second.y);
+}
+
+function eyeAspectRatio(points, indices) {
+  const [outer, upperOuter, upperInner, inner, lowerInner, lowerOuter] = indices.map((index) => points[index]);
+  const eyeWidth = landmarkDistance(outer, inner);
+  if (!eyeWidth) return null;
+  return (
+    landmarkDistance(upperOuter, lowerOuter) +
+    landmarkDistance(upperInner, lowerInner)
+  ) / (2 * eyeWidth);
+}
+
+function relativeYaw(points) {
+  const leftEye = points[33];
+  const rightEye = points[263];
+  const nose = points[1];
+  const eyeWidth = Math.abs(rightEye.x - leftEye.x);
+  if (!eyeWidth) return null;
+  return (nose.x - (leftEye.x + rightEye.x) / 2) / eyeWidth;
+}
+
+function updateChallenge(points) {
+  const currentYaw = relativeYaw(points);
+  if (currentYaw === null) return;
+  latestLandmarks = points;
+
+  if (challenge.neutralYaw === null) {
+    challenge.neutralSamples.push(currentYaw);
+    if (challenge.neutralSamples.length >= 15) {
+      challenge.neutralYaw = challenge.neutralSamples.reduce((sum, value) => sum + value, 0) /
+        challenge.neutralSamples.length;
+      cameraHint.textContent = challenge.sequence[0] === "blink"
+        ? "Challenge 1 of 2: blink once, then open your eyes."
+        : "Challenge 1 of 2: turn slightly away, then face the camera again.";
+    }
+    return;
+  }
+
+  const step = challenge.sequence[challenge.stepIndex];
+  if (step === "blink") {
+    const leftEye = eyeAspectRatio(points, [33, 160, 158, 133, 153, 144]);
+    const rightEye = eyeAspectRatio(points, [362, 385, 387, 263, 373, 380]);
+    if (leftEye !== null && rightEye !== null) {
+      const ratio = (leftEye + rightEye) / 2;
+      if (ratio < 0.17) challenge.eyeClosed = true;
+      if (challenge.eyeClosed && ratio > 0.23) advanceChallenge();
+    }
+    return;
+  }
+
+  const delta = currentYaw - challenge.neutralYaw;
+  if (Math.abs(delta) > 0.12) challenge.turnedAway = true;
+  if (challenge.turnedAway && Math.abs(delta) < 0.06) {
+    challenge.returnFrames += 1;
+    if (challenge.returnFrames >= 5) advanceChallenge();
+  } else {
+    challenge.returnFrames = 0;
+  }
+}
+
+function advanceChallenge() {
+  if (!challenge) return;
+  challenge.stepIndex += 1;
+  challenge.eyeClosed = false;
+  challenge.turnedAway = false;
+  challenge.returnFrames = 0;
+  if (challenge.stepIndex >= challenge.sequence.length) {
+    void completeChallenge();
+    return;
+  }
+  cameraHint.textContent = challenge.sequence[challenge.stepIndex] === "blink"
+    ? "Challenge 2 of 2: blink once, then open your eyes."
+    : "Challenge 2 of 2: turn slightly away, then face the camera again.";
+}
+
+function trackChallenge() {
+  if (!challenge || !stream) return;
+  const timestamp = performance.now();
+  if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && timestamp - lastAnalysisTime >= 45) {
+    lastAnalysisTime = timestamp;
+    try {
+      const result = faceLandmarker.detectForVideo(video, timestamp);
+      const points = result.faceLandmarks?.[0];
+      if (points?.length) {
+        updateChallenge(points);
+      } else {
+        cameraHint.textContent = "Keep your face visible in the guide.";
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "Face tracking failed.";
+      void abortChallenge(detail);
       return;
     }
+  }
+  if (challenge) analysisFrameId = requestAnimationFrame(trackChallenge);
+}
 
-    stopCamera();
-    capturedUrl = URL.createObjectURL(blob);
+function createRecorder() {
+  if (!window.MediaRecorder) throw new Error("This browser does not support video recording.");
+  const mimeType = ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+    .find((type) => MediaRecorder.isTypeSupported?.(type));
+  const recorder = mimeType
+    ? new MediaRecorder(stream, { mimeType })
+    : new MediaRecorder(stream);
+  recordingChunks = [];
+  recorder.addEventListener("dataavailable", (event) => {
+    if (event.data.size) recordingChunks.push(event.data);
+  });
+  recorder.addEventListener("error", (event) => {
+    const detail = event.error?.message || "Video recording failed.";
+    void abortChallenge(detail);
+  });
+  recorder.start(250);
+  return recorder;
+}
+
+function stopRecording() {
+  const recorder = mediaRecorder;
+  mediaRecorder = null;
+  if (!recorder) return Promise.resolve(new Blob(recordingChunks, { type: "video/webm" }));
+  if (recorder.state === "inactive") {
+    return Promise.resolve(new Blob(recordingChunks, { type: recorder.mimeType || "video/webm" }));
+  }
+  return new Promise((resolve) => {
+    recorder.addEventListener("stop", () => {
+      resolve(new Blob(recordingChunks, { type: recorder.mimeType || "video/webm" }));
+    }, { once: true });
+    recorder.stop();
+  });
+}
+
+async function postForm(url, form) {
+  const response = await fetch(url, { method: "POST", body: form });
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error(`The API returned an unreadable response (${response.status}).`);
+  }
+  if (!response.ok) throw new Error(body.detail || `The API request failed (${response.status}).`);
+  return body;
+}
+
+async function runServerChecks(selfieBlob, videoBlob) {
+  const reference = referenceInput.files?.[0];
+  if (!reference) throw new Error("Choose a reference photo before running the check.");
+  const faceForm = new FormData();
+  faceForm.append("reference", reference);
+  faceForm.append("live", selfieBlob, "live-selfie.jpg");
+  const videoForm = new FormData();
+  videoForm.append("file", videoBlob, "liveness-challenge.webm");
+
+  const [faceResult, videoResult] = await Promise.allSettled([
+    postForm("/v1/faces/compare", faceForm),
+    postForm("/v1/deepfake/video", videoForm),
+  ]);
+  metrics.hidden = false;
+
+  if (faceResult.status === "fulfilled") {
+    const { match, similarity } = faceResult.value;
+    verificationState.textContent = `${match ? "MATCH" : "NO MATCH"} · ${Number(similarity).toFixed(3)}`;
+  } else {
+    verificationState.textContent = "UNAVAILABLE";
+  }
+  if (videoResult.status === "fulfilled") {
+    const probability = Number(videoResult.value.deepfake_probability);
+    deepfakeState.textContent = `${(probability * 100).toFixed(1)}% fake`;
+  } else {
+    deepfakeState.textContent = "UNAVAILABLE";
+  }
+
+  const issues = [];
+  if (faceResult.status === "rejected") issues.push(`ArcFace: ${faceResult.reason.message}`);
+  if (videoResult.status === "rejected") issues.push(`ViT: ${videoResult.reason.message}`);
+  if (issues.length) {
+    setResultState("REVIEW REQUIRED", issues.join(" "), "error");
+    resultMessage.textContent += " No identity decision was made.";
+    return;
+  }
+
+  const matched = faceResult.value.match;
+  const fakeProbability = Number(videoResult.value.deepfake_probability);
+  const signalSummary = `ArcFace ${matched ? "matched" : "did not match"}; ViT fake probability ${(fakeProbability * 100).toFixed(1)}%.`;
+  setResultState("REVIEW REQUIRED", `${signalSummary} Browser challenge passed, but all signals require human review.`);
+}
+
+async function completeChallenge() {
+  if (!challenge) return;
+  challenge = null;
+  if (analysisFrameId !== null) {
+    cancelAnimationFrame(analysisFrameId);
+    analysisFrameId = null;
+  }
+  if (challengeTimeout !== null) {
+    clearTimeout(challengeTimeout);
+    challengeTimeout = null;
+  }
+  captureButton.disabled = true;
+  cameraHint.textContent = "Challenge complete. Capturing a still and checking the recorded clip…";
+  try {
+    const videoBlob = await stopRecording();
+    const selfieBlob = await captureFrame();
+    if (!selfieBlob || !videoBlob.size) throw new Error("Could not capture the selfie or challenge video.");
+
+    capturedUrl = URL.createObjectURL(selfieBlob);
     capturedImage.src = capturedUrl;
     capturedImage.hidden = false;
     cameraPlaceholder.hidden = true;
     cameraTag.textContent = "CAPTURED";
-    cameraHint.textContent = "Loading the face-landmark model and processing locally…";
-    startButton.textContent = "Retake";
-    setResultState("PROCESSING", "The captured frame remains in this browser.");
     await capturedImage.decode();
+    stopCamera();
 
-    const landmarker = await loadFaceLandmarker();
-    const result = landmarker.detect(capturedImage);
-    const landmarks = result.faceLandmarks?.[0];
-    if (!landmarks?.length) {
-      metrics.hidden = true;
-      setResultState("NO FACE", "No face was detected. Retake the image with your face centered and well lit.", "error");
-      cameraHint.textContent = "The frame was processed locally and was not uploaded.";
-      startButton.disabled = false;
-      return;
-    }
+    if (latestLandmarks?.length) showLandmarks(latestLandmarks);
+    livenessState.textContent = "CHALLENGE PASSED";
+    meshState.textContent = "Browser landmarks";
+    setResultState("CHECKING", "Submitting the reference, selfie, and challenge clip to the API.");
+    await runServerChecks(selfieBlob, videoBlob);
+  } catch (error) {
+    stopCamera();
+    const detail = error instanceof Error ? error.message : "Unknown processing error.";
+    setResultState("CHECK FAILED", detail, "error");
+    cameraHint.textContent = "Check camera permissions, network access, and API readiness, then try again.";
+  } finally {
+    startButton.disabled = false;
+    startButton.textContent = "Retake";
+    captureButton.disabled = true;
+  }
+}
 
-    showLandmarks(landmarks);
+async function abortChallenge(message) {
+  challenge = null;
+  if (analysisFrameId !== null) {
+    cancelAnimationFrame(analysisFrameId);
+    analysisFrameId = null;
+  }
+  if (challengeTimeout !== null) {
+    clearTimeout(challengeTimeout);
+    challengeTimeout = null;
+  }
+  await stopRecording();
+  stopCamera();
+  setResultState("CHALLENGE FAILED", message, "error");
+  cameraHint.textContent = message;
+}
+
+async function startChallenge() {
+  if (!stream) {
+    setResultState("CAMERA OFF", "Enable the camera before starting the challenge.", "error");
+    return;
+  }
+  if (!referenceInput.files?.[0]) {
+    setResultState("REFERENCE REQUIRED", "Choose a reference identity photo first.", "error");
+    return;
+  }
+
+  captureButton.disabled = true;
+  startButton.disabled = true;
+  try {
+    faceLandmarker = await loadFaceLandmarker();
+    mediaRecorder = createRecorder();
+    challenge = {
+      sequence: Math.random() < 0.5 ? ["blink", "turn"] : ["turn", "blink"],
+      stepIndex: 0,
+      neutralSamples: [],
+      neutralYaw: null,
+      eyeClosed: false,
+      turnedAway: false,
+      returnFrames: 0,
+    };
+    lastAnalysisTime = 0;
+    livenessState.textContent = "IN PROGRESS";
+    cameraHint.textContent = "Hold still briefly while the face is centered.";
+    setResultState("CHALLENGE", "Follow the two random on-screen actions.");
+    analysisFrameId = requestAnimationFrame(trackChallenge);
+    challengeTimeout = setTimeout(() => {
+      void abortChallenge("Challenge timed out. Keep your face visible and try again.");
+    }, 30_000);
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Unknown model error.";
-    setResultState("PROCESSING ERROR", `Could not load or run the face-landmark model: ${detail}`, "error");
-    cameraHint.textContent = "Check your internet connection and browser compatibility, then retake the frame.";
-    startButton.disabled = false;
-    captureButton.disabled = true;
+    stopCamera();
+    setResultState("CHALLENGE ERROR", detail, "error");
+    cameraHint.textContent = "Could not start the live challenge. Check browser support and try again.";
   }
 }
 
@@ -187,8 +457,8 @@ function showLandmarks(landmarks) {
   yaw = 0.35;
   pitch = 0.08;
   drawMesh();
-  cameraHint.textContent = "The still frame was processed locally and was not uploaded.";
-  setResultState("MESH READY", "3D landmark surface estimate ready. Drag to rotate; this does not verify identity or liveness.", "success");
+  cameraHint.textContent = "3D landmarks were estimated in the browser.";
+  setResultState("MESH READY", "3D landmark surface estimate ready. Drag to rotate; this is not a full head reconstruction.");
   startButton.disabled = false;
 }
 
@@ -280,7 +550,10 @@ meshCanvas.addEventListener("pointermove", (event) => {
 meshCanvas.addEventListener("pointerup", () => { dragPosition = null; });
 meshCanvas.addEventListener("pointercancel", () => { dragPosition = null; });
 startButton.addEventListener("click", enableCamera);
-captureButton.addEventListener("click", captureAndReconstruct);
+captureButton.addEventListener("click", startChallenge);
+referenceInput.addEventListener("change", () => {
+  captureButton.disabled = !stream || !referenceInput.files?.[0];
+});
 window.addEventListener("resize", resizeCanvas);
 window.addEventListener("pagehide", () => {
   stopCamera();

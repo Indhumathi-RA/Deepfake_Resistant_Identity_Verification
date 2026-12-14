@@ -83,6 +83,34 @@ h1 { margin: 14px 0 8px; font-size: clamp(30px, 4vw, 44px); font-weight: 500; le
 .privacy-label { color: #9daaba; font-size: 11px; }
 .privacy-label span { margin-right: 5px; color: var(--mint); font-size: 8px; }
 
+.reference-upload {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0 0 13px;
+  color: #a9b3c0;
+  font-size: 11px;
+}
+.reference-upload input {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #394453;
+  border-radius: 6px;
+  background: #111720;
+  color: #cbd4df;
+  font-size: 11px;
+}
+.reference-upload input::file-selector-button {
+  margin-right: 10px;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 4px;
+  background: #293443;
+  color: #eef2f8;
+  cursor: pointer;
+  font: inherit;
+}
+
 .camera-stage, .mesh-stage {
   position: relative;
   height: 330px;

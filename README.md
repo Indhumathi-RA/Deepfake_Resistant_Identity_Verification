@@ -1,8 +1,9 @@
-# ViT Deepfake Detection Component
+# Identity Verification Demo
 
-A production-oriented FastAPI component for image and video deepfake detection.
+A local FastAPI demo for image and video deepfake detection.
 It uses a fine-tuned Vision Transformer with lazy model loading, frame sampling,
-confidence scores, a live-camera capture page, and a client-side 3D face-landmark preview.
+confidence scores, a live-camera challenge, ArcFace comparison, and a browser-side
+3D face-landmark surface preview.
 
 ## Run locally
 
@@ -46,18 +47,35 @@ the configured ArcFace model on first use. DeepSeek-R1 falls back to
 deterministic evidence-based assessment text when its Ollama endpoint is
 unavailable.
 
-Open `http://127.0.0.1:8080/` to use the camera capture page. Camera access is
-available on localhost or HTTPS in a supported browser. After you grant
-permission and capture a frame, the browser loads MediaPipe Face Landmarker
-and estimates 478 3D surface landmarks locally; the frame is not uploaded.
-This is a landmark surface preview, not a complete 3D head reconstruction,
-liveness check, or identity verification. Its model card lists identity
-recognition and surveillance as out of scope, so do not use it to authenticate
-or identify people. The model card lists Apache-2.0 licensing; review the
+On this Mac's active Python 3.15.2 arm64 runtime, pip cannot find a compatible
+`onnxruntime` distribution, so the ArcFace endpoint cannot run in that
+environment. Use a Python/platform combination with an official compatible
+ONNX Runtime wheel; the browser landmark mesh is not an identity-matching
+substitute.
+
+Open `http://127.0.0.1:8080/` to use the camera flow. Camera access is available
+on localhost or HTTPS in a supported browser. After you choose a reference photo
+and grant camera permission, the browser loads MediaPipe Face Landmarker and
+estimates 478 3D surface landmarks. A randomized blink/head-turn challenge is
+also evaluated in the browser. The captured reference, selfie, and short video
+are sent to this app's API for ArcFace comparison and ViT video analysis.
+This is a fallback demo while DECA is unavailable; the landmark surface is not
+a full parametric 3D head reconstruction, and browser-side challenges can be
+spoofed. The workflow never makes an automated approve/reject decision; require
+human review and do not use it for consequential access decisions.
+
+The MediaPipe model card lists identity recognition and surveillance as out of
+scope, so do not use it to authenticate or identify people. The model card lists
+Apache-2.0 licensing; review the
 [model card](https://huggingface.co/litert-community/MediaPipe-FaceLandmarker)
 and your use requirements before deployment. Model and browser runtime assets
 are loaded from public CDNs/Google Storage on first use, so the browser needs
-internet access.
+internet access. The existing server-side `/v1/verify` and `/v1/liveness/assess`
+routes still require licensed DECA and remain unavailable until that runtime can
+load successfully. The browser demo instead runs its challenge and landmark
+preview locally, then calls the separate ArcFace comparison and ViT video
+endpoints; it does not call the DECA liveness route or produce an automated
+verification decision.
 
 The model path must contain a Hugging Face `AutoModelForImageClassification`
 checkpoint and its `id2label` mapping. `id2label` must distinguish fake,
@@ -74,8 +92,8 @@ synthetic, or spoof content from real/authentic content.
 - `POST /v1/verify` performs the combined verification and risk assessment.
 
 The DECA API endpoints remain unavailable until a valid DECA/FLAME checkpoint
-and the DECA package are installed. The browser landmark preview does not call
-these endpoints and does not provide liveness or identity results.
+and the DECA package are installed. The browser demo provides only a spoofable
+interactive challenge; it is not a substitute for server-validated liveness.
 
 Example:
 
