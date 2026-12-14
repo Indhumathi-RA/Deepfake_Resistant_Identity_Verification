@@ -144,8 +144,9 @@ class DeepSeekRiskProvider:
                     "model": self.model,
                     "prompt": prompt,
                     "stream": False,
-                    "format": "json",
-                    "options": {"temperature": 0.0, "num_predict": 400},
+                    "format": GeneratedReport.model_json_schema(),
+                    "think": False,
+                    "options": {"temperature": 0.0, "num_predict": 500},
                 },
                 timeout=30.0,
             )
