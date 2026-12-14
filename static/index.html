@@ -20,10 +20,10 @@
       <section class="intro" aria-labelledby="page-title">
         <p class="eyebrow">LIVE CAMERA <span> / </span> LANDMARKS + ACTIVE CHALLENGE</p>
         <h1 id="page-title">Check a face, live.</h1>
-        <p class="intro-copy">Run a blink-and-turn challenge, preview a 3D face-landmark surface, and compare the captured face with a reference photo. These browser liveness signals are for demonstration and require human review.</p>
+        <p class="intro-copy">Run a blink-and-turn challenge, reconstruct a textured 3D surface of the visible face, and compare it with a reference photo. These browser liveness signals are for demonstration and require human review.</p>
       </section>
 
-      <section class="workspace" aria-label="Camera capture and landmark preview">
+      <section class="workspace" aria-label="Camera challenge and 3D face reconstruction">
         <div class="capture-panel panel">
           <div class="panel-heading">
             <div>
@@ -62,16 +62,16 @@
           <div class="panel-heading">
             <div>
               <span class="step-label">STEP 02</span>
-              <h2>3D landmark surface</h2>
+              <h2>3D face surface</h2>
             </div>
             <span class="result-badge" id="result-badge">WAITING</span>
           </div>
           <div class="mesh-stage" id="mesh-stage">
-            <canvas id="mesh" aria-label="Interactive 3D face landmark preview"></canvas>
+            <canvas id="mesh" aria-label="Interactive textured 3D face surface"></canvas>
             <div class="mesh-placeholder" id="mesh-placeholder">
               <div class="mesh-placeholder-icon" aria-hidden="true"><span></span><span></span><span></span></div>
-              <p>Your landmark preview will appear here</p>
-              <span>Drag the mesh to rotate it</span>
+              <p>Your reconstructed face surface will appear here</p>
+              <span>Drag the surface to rotate it</span>
             </div>
           </div>
           <div class="result-summary" id="result-summary" aria-live="polite">
@@ -80,14 +80,15 @@
           </div>
           <div class="metrics" id="metrics" hidden>
             <div><span class="metric-label">FACE POINTS</span><strong id="point-count">—</strong></div>
-            <div><span class="metric-label">GEOMETRY</span><strong id="mesh-state">—</strong></div>
+            <div><span class="metric-label">SURFACE TRIANGLES</span><strong id="surface-count">—</strong></div>
+            <div><span class="metric-label">RECONSTRUCTION</span><strong id="mesh-state">—</strong></div>
             <div><span class="metric-label">LIVE CHALLENGE</span><strong id="liveness-state">—</strong></div>
             <div><span class="metric-label">ARCFACE MATCH</span><strong id="verification-state">—</strong></div>
             <div><span class="metric-label">VIT VIDEO CHECK</span><strong id="deepfake-state">—</strong></div>
           </div>
         </div>
       </section>
-      <footer>Landmark geometry is not a full parametric 3D reconstruction. Browser challenges can be spoofed and are not security-grade liveness. Always require human review.</footer>
+      <footer>The textured mesh reconstructs only the visible front-face surface, not a complete head. Browser challenges can be spoofed and are not security-grade liveness. Always require human review.</footer>
     </main>
     <script type="module" src="/static/capture.js"></script>
   </body>

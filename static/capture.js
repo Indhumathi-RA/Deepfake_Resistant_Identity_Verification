@@ -12,6 +12,7 @@ const resultBadge = document.querySelector("#result-badge");
 const resultMessage = document.querySelector("#result-message");
 const metrics = document.querySelector("#metrics");
 const pointCount = document.querySelector("#point-count");
+const surfaceCount = document.querySelector("#surface-count");
 const meshState = document.querySelector("#mesh-state");
 const referenceInput = document.querySelector("#reference-photo");
 const livenessState = document.querySelector("#liveness-state");
@@ -101,7 +102,7 @@ async function enableCamera() {
   meshData = null;
   latestLandmarks = null;
   meshPlaceholder.hidden = false;
-  meshPlaceholder.querySelector("p").textContent = "Your landmark preview will appear here";
+  meshPlaceholder.querySelector("p").textContent = "Your reconstructed face surface will appear here";
   metrics.hidden = true;
   livenessState.textContent = "—";
   verificationState.textContent = "—";
@@ -360,6 +361,7 @@ async function completeChallenge() {
   captureButton.disabled = true;
   cameraHint.textContent = "Challenge complete. Capturing a still and checking the recorded clip…";
   try {
+    const sourceDimensions = { width: video.videoWidth, height: video.videoHeight };
     const videoBlob = await stopRecording();
     const selfieBlob = await captureFrame();
     if (!selfieBlob || !videoBlob.size) throw new Error("Could not capture the selfie or challenge video.");
@@ -372,7 +374,7 @@ async function completeChallenge() {
     await capturedImage.decode();
     stopCamera();
 
-    if (latestLandmarks?.length) showLandmarks(latestLandmarks);
+    if (latestLandmarks?.length) showLandmarks(latestLandmarks, sourceDimensions);
     livenessState.textContent = "CHALLENGE PASSED";
     meshState.textContent = "Browser landmarks";
     setResultState("CHECKING", "Submitting the reference, selfie, and challenge clip to the API.");
@@ -445,21 +447,97 @@ async function startChallenge() {
   }
 }
 
-function showLandmarks(landmarks) {
+function triangulateEdges(edges, vertexCount) {
+  const adjacency = Array.from({ length: vertexCount }, () => new Set());
+  for (const [start, end] of edges) {
+    if (start >= 0 && end >= 0 && start < vertexCount && end < vertexCount && start !== end) {
+      adjacency[start].add(end);
+      adjacency[end].add(start);
+    }
+  }
+
+  const triangles = [];
+  for (let first = 0; first < vertexCount; first += 1) {
+    for (const second of adjacency[first]) {
+      if (second <= first) continue;
+      for (const third of adjacency[first]) {
+        if (third > second && adjacency[second].has(third)) {
+          triangles.push([first, second, third]);
+        }
+      }
+    }
+  }
+  return triangles;
+}
+
+function showLandmarks(landmarks, sourceDimensions) {
+  const { width, height } = sourceDimensions;
+  const side = Math.min(width, height);
+  const cropLeft = (width - side) / 2;
+  const cropTop = (height - side) / 2;
+  const cropped = landmarks.map(({ x, y, z }) => ({
+    x: (x * width - cropLeft) / side,
+    y: (y * height - cropTop) / side,
+    z,
+  }));
+  const triangles = triangulateEdges(faceConnections, cropped.length);
   meshData = {
-    vertices: landmarks.map(({ x, y, z }) => [x - 0.5, 0.5 - y, -z * 3]),
+    vertices: cropped.map(({ x, y, z }) => [x - 0.5, 0.5 - y, -z * 3]),
+    textureCoordinates: cropped.map(({ x, y }) => [(1 - x) * capturedImage.naturalWidth, y * capturedImage.naturalHeight]),
     edges: faceConnections,
+    triangles,
+    texture: capturedImage,
   };
   metrics.hidden = false;
   pointCount.textContent = String(landmarks.length);
-  meshState.textContent = "In browser";
+  surfaceCount.textContent = String(triangles.length);
+  meshState.textContent = "Textured surface";
   meshPlaceholder.hidden = true;
   yaw = 0.35;
   pitch = 0.08;
   drawMesh();
   cameraHint.textContent = "3D landmarks were estimated in the browser.";
-  setResultState("MESH READY", "3D landmark surface estimate ready. Drag to rotate; this is not a full head reconstruction.");
+  setResultState("3D SURFACE READY", "Textured frontal face surface reconstructed. Drag to rotate; this is not a full head reconstruction.");
   startButton.disabled = false;
+}
+
+function drawTexturedTriangle(context, image, source, target) {
+  const [sourceFirst, sourceSecond, sourceThird] = source;
+  const [targetFirst, targetSecond, targetThird] = target;
+  const sourceDx1 = sourceSecond.x - sourceFirst.x;
+  const sourceDy1 = sourceSecond.y - sourceFirst.y;
+  const sourceDx2 = sourceThird.x - sourceFirst.x;
+  const sourceDy2 = sourceThird.y - sourceFirst.y;
+  const determinant = sourceDx1 * sourceDy2 - sourceDx2 * sourceDy1;
+  if (Math.abs(determinant) < 0.01) return;
+
+  const targetDx1 = targetSecond.x - targetFirst.x;
+  const targetDy1 = targetSecond.y - targetFirst.y;
+  const targetDx2 = targetThird.x - targetFirst.x;
+  const targetDy2 = targetThird.y - targetFirst.y;
+  const a = (targetDx1 * sourceDy2 - targetDx2 * sourceDy1) / determinant;
+  const c = (targetDx2 * sourceDx1 - targetDx1 * sourceDx2) / determinant;
+  const b = (targetDy1 * sourceDy2 - targetDy2 * sourceDy1) / determinant;
+  const d = (targetDy2 * sourceDx1 - targetDy1 * sourceDx2) / determinant;
+  const e = targetFirst.x - a * sourceFirst.x - c * sourceFirst.y;
+  const f = targetFirst.y - b * sourceFirst.x - d * sourceFirst.y;
+
+  context.save();
+  context.beginPath();
+  context.moveTo(targetFirst.x, targetFirst.y);
+  context.lineTo(targetSecond.x, targetSecond.y);
+  context.lineTo(targetThird.x, targetThird.y);
+  context.closePath();
+  context.clip();
+  context.transform(a, b, c, d, e, f);
+  const left = Math.max(0, Math.floor(Math.min(sourceFirst.x, sourceSecond.x, sourceThird.x)));
+  const top = Math.max(0, Math.floor(Math.min(sourceFirst.y, sourceSecond.y, sourceThird.y)));
+  const right = Math.min(image.naturalWidth, Math.ceil(Math.max(sourceFirst.x, sourceSecond.x, sourceThird.x)));
+  const bottom = Math.min(image.naturalHeight, Math.ceil(Math.max(sourceFirst.y, sourceSecond.y, sourceThird.y)));
+  if (right > left && bottom > top) {
+    context.drawImage(image, left, top, right - left, bottom - top, left, top, right - left, bottom - top);
+  }
+  context.restore();
 }
 
 function resizeCanvas() {
@@ -477,7 +555,8 @@ function drawMesh() {
   const height = meshCanvas.height;
   const vertices = meshData.vertices;
   const edges = meshData.edges;
-  if (!vertices?.length || !edges?.length) return;
+  const triangles = meshData.triangles;
+  if (!vertices?.length || !triangles?.length) return;
 
   const bounds = [0, 1, 2].map((axis) => {
     let min = Infinity;
@@ -508,28 +587,37 @@ function drawMesh() {
   context.clearRect(0, 0, width, height);
   context.fillStyle = "#111720";
   context.fillRect(0, 0, width, height);
-  context.lineWidth = Math.max(0.55, width / 1000);
-  context.lineCap = "round";
 
-  const lines = edges
-    .map(([start, end]) => [projected[start], projected[end]])
-    .filter(([start, end]) => start && end)
-    .sort((a, b) => (a[0].z + a[1].z) - (b[0].z + b[1].z));
-  for (const [start, end] of lines) {
-    const depth = (start.z + end.z) / 2;
-    const opacity = Math.max(0.16, Math.min(0.78, 0.48 + depth * 0.18));
-    context.strokeStyle = `rgba(136, 224, 195, ${opacity})`;
+  const renderedTriangles = triangles
+    .map((indices) => ({
+      indices,
+      depth: indices.reduce((sum, index) => sum + projected[index].z, 0) / 3,
+    }))
+    .sort((first, second) => first.depth - second.depth);
+  for (const { indices, depth } of renderedTriangles) {
+    const target = indices.map((index) => projected[index]);
+    const source = indices.map((index) => {
+      const [x, y] = meshData.textureCoordinates[index];
+      return { x, y };
+    });
+    drawTexturedTriangle(context, meshData.texture, source, target);
+    const shade = Math.max(0.02, Math.min(0.16, 0.08 - depth * 0.12));
+    context.fillStyle = `rgba(9, 17, 25, ${shade})`;
     context.beginPath();
-    context.moveTo(start.x, start.y);
-    context.lineTo(end.x, end.y);
-    context.stroke();
+    context.moveTo(target[0].x, target[0].y);
+    context.lineTo(target[1].x, target[1].y);
+    context.lineTo(target[2].x, target[2].y);
+    context.closePath();
+    context.fill();
   }
 
-  context.fillStyle = "rgba(224, 245, 239, 0.9)";
-  for (const point of projected) {
+  context.lineWidth = Math.max(0.35, width / 1600);
+  context.strokeStyle = "rgba(136, 224, 195, 0.22)";
+  for (const [first, second] of edges) {
     context.beginPath();
-    context.arc(point.x, point.y, Math.max(0.7, width / 850), 0, Math.PI * 2);
-    context.fill();
+    context.moveTo(projected[first].x, projected[first].y);
+    context.lineTo(projected[second].x, projected[second].y);
+    context.stroke();
   }
 }
 

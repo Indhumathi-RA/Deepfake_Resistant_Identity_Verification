@@ -54,8 +54,12 @@ def test_capture_page_and_assets_are_served() -> None:
     assert "getUserMedia" in script.text
     assert "detectForVideo(video, timestamp)" in script.text
     assert "eyeAspectRatio" in script.text
+    assert "triangulateEdges" in script.text
+    assert "drawTexturedTriangle" in script.text
     assert 'postForm("/v1/faces/compare"' in script.text
     assert 'postForm("/v1/deepfake/video"' in script.text
+    assert "SURFACE TRIANGLES" in page.text
+    assert "textured 3D face surface" in page.text
     assert "Browser challenges can be spoofed" in page.text
 
 

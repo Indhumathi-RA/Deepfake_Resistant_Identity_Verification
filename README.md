@@ -3,7 +3,7 @@
 A local FastAPI demo for image and video deepfake detection.
 It uses a fine-tuned Vision Transformer with lazy model loading, frame sampling,
 confidence scores, a live-camera challenge, ArcFace comparison, and a browser-side
-3D face-landmark surface preview.
+textured 3D reconstruction of the visible face surface.
 
 ## Run locally
 
@@ -56,13 +56,14 @@ substitute.
 Open `http://127.0.0.1:8080/` to use the camera flow. Camera access is available
 on localhost or HTTPS in a supported browser. After you choose a reference photo
 and grant camera permission, the browser loads MediaPipe Face Landmarker and
-estimates 478 3D surface landmarks. A randomized blink/head-turn challenge is
-also evaluated in the browser. The captured reference, selfie, and short video
+estimates a textured, triangulated 3D surface of the visible face from 478
+landmarks. A randomized blink/head-turn challenge is also evaluated in the browser.
+The mesh covers the visible front face only; it is not a complete head model.
+The captured reference, selfie, and short video
 are sent to this app's API for ArcFace comparison and ViT video analysis.
-This is a fallback demo while DECA is unavailable; the landmark surface is not
-a full parametric 3D head reconstruction, and browser-side challenges can be
-spoofed. The workflow never makes an automated approve/reject decision; require
-human review and do not use it for consequential access decisions.
+This is a fallback demo while DECA is unavailable, and browser-side challenges
+can be spoofed. The workflow never makes an automated approve/reject decision;
+require human review and do not use it for consequential access decisions.
 
 The MediaPipe model card lists identity recognition and surveillance as out of
 scope, so do not use it to authenticate or identify people. The model card lists
